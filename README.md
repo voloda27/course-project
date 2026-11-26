@@ -6,7 +6,7 @@
 - **Керівник:** Ковальчук В. Я.
 - **Тема:** № 22 «Особисті фінанси»
 - **Рівень складності:** ІІІ — достатній (7–9 балів)
-- **Версія:** 0.4.0 (етап 4 — функціональні компоненти сторінок)
+- **Версія:** 1.0.0 (етап 5 — тестування та підготовка до запуску)
 
 ## Призначення
 
@@ -24,7 +24,7 @@
 | Засіб | Версія | Для чого |
 | --- | --- | --- |
 | HTML, CSS, JavaScript | ES-модулі, без фреймворків | Сторінки й логіка |
-| Node.js | LTS | Запуск JSON Server |
+| Node.js | LTS (перевірено на 22) | Запуск JSON Server і автотестів |
 | [JSON Server](https://github.com/typicode/json-server/tree/v0.17.4) | **0.17.4** (`devDependencies`, зафіксовано в `package-lock.json`) | REST API над `db.json` |
 | Live Server (VS Code, Ritwick Dey) | — | HTTP-сервер для сторінок |
 | Git | — | Історія змін |
@@ -58,15 +58,15 @@
 Щоб Live Server не перезавантажував сторінку після кожного запису в `db.json`, у файлі `.vscode/settings.json` має бути:
 
 ```json
-{ "liveServer.settings.ignoreFiles": [".vscode/**", "db.json", "package.json", "package-lock.json", "node_modules/**", "docs/**", "**/*.md"] }
+{ "liveServer.settings.ignoreFiles": [".vscode/**", "db.json", "package.json", "package-lock.json", "node_modules/**", "docs/**", "**/*.md", "data/**", "tests/**"] }
 ```
 
-### Повернення початкових даних
+### Інші команди
 
-Після демонстрації `db.json` змінюється. Щоб повернути навчальні дані з останнього комміту, зупиніть JSON Server (Ctrl+C) і виконайте:
-```
-git checkout -- db.json
-```
+| Команда | Що робить |
+| --- | --- |
+| `npm test` | 32 автотести: Repository на справжньому JSON Server, State, перевірка введення. Робочий `db.json` не змінюється |
+| `npm run reset` | Відновлює початкові навчальні дані: `data/db.seed.json` → `db.json` (спершу зупиніть сервер Ctrl+C) |
 
 ## Демонстраційний сценарій
 
@@ -86,15 +86,24 @@ git checkout -- db.json
 
 Рахунок, з яким пов'язані операції чи заявки, видалити не можна: програма пояснює, скільки записів пов'язано (погоджене правило, `docs/task.md`, розділ 5.5).
 
-## Докази етапу 4
+## Тестування
 
-| Скриншот | Що показано |
-| --- | --- |
-| [03-client-request-created.png](docs/screenshots/03-client-request-created.png) | Клієнт створив заявку (POST), підтвердження після відповіді сервера |
-| [04-admin-new-request.png](docs/screenshots/04-admin-new-request.png) | Нова заявка в адміністратора після «Оновити» |
-| [05-client-status-approved.png](docs/screenshots/05-client-status-approved.png) | Клієнт бачить статус «Схвалена» після оновлення |
-| [01-client.png](docs/screenshots/01-client.png), [02-admin.png](docs/screenshots/02-admin.png) | Обидві сторінки |
-| [08-client-server-down.png](docs/screenshots/08-client-server-down.png), [09-admin-server-down.png](docs/screenshots/09-admin-server-down.png) | JSON Server зупинено |
+- [docs/test-cases.md](docs/test-cases.md) — 17 тест-кейсів (6 негативних) з фактичними результатами на версії 1.0.0 і перевірки патернів Repository та State.
+- [docs/defects.md](docs/defects.md) — журнал дефектів із виправленнями й повторними перевірками.
+- `npm test` — автоматичні перевірки критичної логіки й обох патернів.
+
+### Скриншоти ключового сценарію
+
+| Скриншот | Що показано | Тест-кейс |
+| --- | --- | --- |
+| [01-client.png](docs/screenshots/01-client.png), [02-admin.png](docs/screenshots/02-admin.png) | Обидві сторінки після GET | TC-01 |
+| [03-client-request-created.png](docs/screenshots/03-client-request-created.png) | Клієнт створив заявку (POST) | TC-02 |
+| [04-admin-new-request.png](docs/screenshots/04-admin-new-request.png) | Нова заявка в адміністратора | TC-03 |
+| [05-client-status-approved.png](docs/screenshots/05-client-status-approved.png) | Клієнт бачить «Схвалена» | TC-04 |
+| [06-client-validation.png](docs/screenshots/06-client-validation.png) | Порожні й неправильні поля | TC-06 |
+| [07-admin-insufficient-funds.png](docs/screenshots/07-admin-insufficient-funds.png) | Відмова у схваленні через нестачу коштів | TC-08 |
+| [08-client-server-down.png](docs/screenshots/08-client-server-down.png), [09-admin-server-down.png](docs/screenshots/09-admin-server-down.png) | JSON Server зупинено | TC-11 |
+| [10-client-mobile.png](docs/screenshots/10-client-mobile.png), [11-admin-mobile.png](docs/screenshots/11-admin-mobile.png) | Ширина 375 px | TC-UI |
 
 ## Структура
 
@@ -115,10 +124,15 @@ course-project/
 │   ├── ui.js             — повідомлення, стани списків
 │   ├── client.js         — логіка client.html
 │   └── admin.js          — логіка admin.html
-├── db.json               — дані JSON Server: accounts, categories, transactions, requests
+├── db.json               — робочі дані JSON Server: accounts, categories, transactions, requests
+├── data/db.seed.json     — початкові навчальні дані
+├── scripts/reset-db.js   — npm run reset
+├── tests/                — автотести node:test
 ├── docs/
 │   ├── task.md           — постановка завдання, вимоги ФВ/НФВ
 │   ├── design.md         — архітектура, макети, обґрунтування патернів
+│   ├── test-cases.md     — тест-кейси з фактичними результатами
+│   ├── defects.md        — журнал дефектів
 │   ├── uml/              — UML: прецеденти, класи (дані, структура), стани
 │   └── screenshots/      — скриншоти сторінок і сценаріїв
 ├── package.json, package-lock.json
@@ -133,3 +147,7 @@ course-project/
 | State (GoF) | `js/request-states.js` | Context `ExpenseRequest`; State `RequestState`; ConcreteState `NewState`, `ApprovedState`, `RejectedState`, `CancelledState` | Допустимі переходи статусу заявки; кнопки дій залежать від стану |
 
 Детальніше — у [docs/design.md](docs/design.md).
+
+## Публікація
+
+Демонстраційна версія локальна: команди запуску наведено вище. Адреса API `http://localhost:5000` працює лише на комп'ютері, де запущено JSON Server. Тому сторінки, опубліковані в інтернеті без доступного API, не були б робочою демоверсією, і фронтенд окремо не публікується.

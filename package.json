@@ -1,6 +1,6 @@
 {
   "name": "course-project",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "description": "Курсовий проєкт «Особисті фінанси» (сімейний бюджет) з дисципліни «Конструювання програмного забезпечення».",
   "private": true,
   "type": "module",
@@ -8,7 +8,9 @@
     "doc": "docs"
   },
   "scripts": {
-    "server": "json-server --watch db.json --port 5000"
+    "server": "json-server --watch db.json --port 5000",
+    "reset": "node scripts/reset-db.js",
+    "test": "node --test tests/request-states.test.js tests/validation.test.js tests/repository.test.js"
   },
   "keywords": [],
   "author": "Цебенко Володимир Володимирович, ІС-23-01",
