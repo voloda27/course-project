@@ -1,28 +1,30 @@
 /*
  * Сторінка власника бюджету (admin.html):
- *   1. Заявки: перегляд із фільтром статусу (GET /requests?status=…);
- *   2. Рахунки — «пропозиції»: перегляд і форма редагування;
- *   3. Операції: журнал з пошуком, фільтрами й сортуванням;
- *   4. Категорії: перегляд.
+ *   1. Заявки: перегляд (GET з фільтром статусу), схвалення та відхилення (PATCH);
+ *   2. Рахунки — «пропозиції»: перегляд, додавання, редагування, видалення;
+ *   3. Операції: проведення, редагування, видалення, пошук, фільтри, сортування;
+ *   4. Категорії: перегляд, додавання, редагування, видалення.
  *
- * Етап 3: читання даних (GET) і готовий інтерфейс.
- * Збереження змін (POST, PATCH, DELETE) і зміна статусу заявок — етап 4.
  * Доступ до даних — лише через FinanceRepository; тут тільки інтерфейс.
  */
 import { API_URL } from "./config.js";
 import { HttpClient } from "./api.js";
 import { FinanceRepository } from "./repository.js";
-import { ACCOUNT_TYPES, LIMITS, TRANSACTION_TYPES } from "./validation.js";
-import { formatAmountInput, formatDate, formatDateTime, formatMoney, toCents, todayISO } from "./money.js";
+import { DomainError } from "./errors.js";
+import { getState } from "./request-states.js";
 import {
-  clearGlobalError, clearMessage, escapeHtml, fillSelect, plural,
+  ACCOUNT_TYPES, LIMITS, TRANSACTION_TYPES,
+  validateAccount, validateCategory, validateReason, validateTransaction,
+} from "./validation.js";
+import {
+  formatAmountInput, formatDate, formatDateTime, formatMoney, normalizeName, parseAmount, toCents, todayISO,
+} from "./money.js";
+import {
+  clearGlobalError, clearMessage, escapeHtml, fillSelect, plural, reportError, setBusy,
   showGlobalError, showMessage, stateBlock, stateRow, statusBadge,
 } from "./ui.js";
 
 const repository = new FinanceRepository(new HttpClient(API_URL));
-
-// Повідомлення для дій, які з'являться на наступному етапі
-const NEXT_STAGE = "буде реалізовано на етапі 4.";
 
 // =====================================================================
 // Стан сторінки
@@ -33,9 +35,12 @@ const state = {
   accounts: [],
   categories: [],
   transactions: [],
-  allRequests: [],     // усі заявки — для лічильників використання категорій
+  allRequests: [],     // усі заявки — для перевірки використання категорій і назв
   requests: [],        // заявки, показані в таблиці (з фільтром статусу)
   editingAccountId: null,
+  editingCategoryId: null,
+  editingTransactionId: null,
+  rejectingRequestId: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -47,6 +52,10 @@ const el = {
   requestsInfo: $("#requests-info"),
   requestsList: $("#requests-list"),
   requestsMessage: $("#requests-message"),
+  rejectForm: $("#reject-form"),
+  rejectTitle: $("#reject-title"),
+  rejectReason: $("#reject-reason"),
+  rejectCancel: $("#reject-cancel"),
 
   accountsList: $("#accounts-list"),
   accountForm: $("#account-form"),
@@ -61,12 +70,18 @@ const el = {
   accountMessage: $("#account-message"),
 
   transactionForm: $("#transaction-form"),
+  transactionFormTitle: $("#transaction-form-title"),
+  transactionAmount: $("#transaction-amount"),
   transactionDate: $("#transaction-date"),
   transactionAccount: $("#transaction-account"),
   transactionCategory: $("#transaction-category"),
+  transactionComment: $("#transaction-comment"),
+  transactionSubmit: $("#transaction-submit"),
+  transactionCancel: $("#transaction-cancel"),
   transactionMessage: $("#transaction-message"),
   transactionsList: $("#transactions-list"),
   transactionsInfo: $("#transactions-info"),
+  transactionsListMessage: $("#transactions-list-message"),
 
   filterSearch: $("#filter-search"),
   filterType: $("#filter-type"),
@@ -80,6 +95,11 @@ const el = {
   categoriesExpense: $("#categories-expense"),
   categoriesIncome: $("#categories-income"),
   categoryForm: $("#category-form"),
+  categoryFormTitle: $("#category-form-title"),
+  categoryName: $("#category-name"),
+  categoryType: $("#category-type"),
+  categorySubmit: $("#category-submit"),
+  categoryCancel: $("#category-cancel"),
   categoryMessage: $("#category-message"),
 };
 
@@ -90,10 +110,10 @@ const findById = (list, id) => list.find((item) => item.id === id);
 const nameOf = (list, id) => (findById(list, id) || {}).name || "—";
 
 // =====================================================================
-// Завантаження даних (GET)
+// Завантаження даних
 // =====================================================================
 
-/** Рахунки, категорії, операції та всі заявки */
+/** Усі колекції для рахунків, операцій і категорій */
 async function loadAll() {
   try {
     const [accounts, categories, transactions, allRequests] = await Promise.all([
@@ -107,6 +127,7 @@ async function loadAll() {
   } catch (error) {
     showGlobalError(el.globalError, error.message);
   }
+  resetMissingEditing();
   renderAccounts();
   renderCategories();
   renderSelectOptions();
@@ -127,16 +148,25 @@ async function loadRequests() {
   }
 }
 
-/** Спершу довідники, потім заявки: таблиця заявок показує назви рахунків і категорій */
+/**
+ * Спершу довідники (рахунки, категорії), потім заявки: таблиця заявок
+ * показує назви рахунків і категорій, тому малюється після них.
+ */
 async function reloadEverything() {
   await loadAll();
   await loadRequests();
 }
 
+function resetMissingEditing() {
+  if (state.editingAccountId && !findById(state.accounts, state.editingAccountId)) resetAccountForm();
+  if (state.editingCategoryId && !findById(state.categories, state.editingCategoryId)) resetCategoryForm();
+  if (state.editingTransactionId && !findById(state.transactions, state.editingTransactionId)) resetTransactionForm();
+}
+
 const emptyText = (text) => (state.loaded ? text : "Дані не завантажено: сервер недоступний.");
 
 // =====================================================================
-// Рендер
+// Рендер: заявки
 // =====================================================================
 
 function renderRequests() {
@@ -152,8 +182,16 @@ function renderRequests() {
   el.requestsList.innerHTML = state.requests
     .map((r) => {
       const account = findById(state.accounts, r.accountId);
+      const actions = getState(r.status).adminActions; // які дії дозволяє стан заявки
+      const buttons = [
+        actions.includes("approve") &&
+          `<button type="button" class="btn-approve btn-small" data-action="approve" data-id="${escapeHtml(r.id)}">Схвалити</button>`,
+        actions.includes("reject") &&
+          `<button type="button" class="btn-danger btn-small" data-action="reject" data-id="${escapeHtml(r.id)}">Відхилити</button>`,
+      ].filter(Boolean).join(" ");
+      const editing = r.id === state.rejectingRequestId ? ' class="editing"' : "";
       return `
-        <tr>
+        <tr${editing}>
           <td class="nowrap">${formatDateTime(r.createdAt)}</td>
           <td>${escapeHtml(r.requesterName)}</td>
           <td>${account ? `${escapeHtml(account.name)}<br><span class="muted">${formatMoney(account.balance)}</span>` : "—"}</td>
@@ -162,16 +200,20 @@ function renderRequests() {
           <td class="amount">${formatMoney(r.amount)}</td>
           <td>${statusBadge(r.status)}</td>
           <td class="muted">${escapeHtml(r.adminComment || "—")}</td>
-          <td class="actions"></td>
+          <td class="actions">${buttons}</td>
         </tr>`;
     })
     .join("");
 }
 
+// =====================================================================
+// Рендер: рахунки, категорії, операції
+// =====================================================================
+
 function renderAccounts() {
   if (state.accounts.length === 0) {
     el.accountsList.innerHTML = stateBlock(state.loaded ? "empty" : "error",
-      emptyText("Рахунків ще немає."));
+      emptyText("Рахунків ще немає. Додайте перший рахунок нижче."));
     return;
   }
   el.accountsList.innerHTML = state.accounts
@@ -191,6 +233,11 @@ function renderAccounts() {
     .join("");
 }
 
+function categoryUsage(categoryId) {
+  return state.transactions.filter((t) => t.categoryId === categoryId).length +
+    state.allRequests.filter((r) => r.categoryId === categoryId).length;
+}
+
 function renderCategories() {
   const renderList = (type) => {
     const items = state.categories
@@ -203,7 +250,14 @@ function renderCategories() {
         const ops = state.transactions.filter((t) => t.categoryId === c.id).length;
         const reqs = state.allRequests.filter((r) => r.categoryId === c.id).length;
         const usage = reqs > 0 ? `${ops} ${plural(ops, OPERATIONS)}, ${reqs} ${plural(reqs, REQUESTS)}` : `${ops} ${plural(ops, OPERATIONS)}`;
-        return `<li><span>${escapeHtml(c.name)} <span class="count">· ${usage}</span></span></li>`;
+        return `
+          <li${c.id === state.editingCategoryId ? ' class="editing"' : ""}>
+            <span>${escapeHtml(c.name)} <span class="count">· ${usage}</span></span>
+            <span class="card-actions">
+              <button type="button" class="btn-secondary btn-small" data-action="edit-category" data-id="${escapeHtml(c.id)}">Змінити</button>
+              <button type="button" class="btn-danger btn-small" data-action="delete-category" data-id="${escapeHtml(c.id)}">Видалити</button>
+            </span>
+          </li>`;
       })
       .join("");
   };
@@ -304,20 +358,25 @@ function renderTransactions() {
   el.transactionsList.innerHTML = visible
     .map((t) => {
       const sign = t.type === "income" ? "+" : "−";
-      const mark = t.requestId ? '<span class="badge link" title="Створено під час схвалення заявки">за заявкою</span>' : "";
+      const actions = t.requestId
+        ? '<span class="badge link" title="Створено під час схвалення заявки">за заявкою</span>'
+        : `<button type="button" class="btn-secondary btn-small" data-action="edit-transaction" data-id="${escapeHtml(t.id)}">Змінити</button>
+           <button type="button" class="btn-danger btn-small" data-action="delete-transaction" data-id="${escapeHtml(t.id)}">Видалити</button>`;
       return `
-        <tr>
+        <tr${t.id === state.editingTransactionId ? ' class="editing"' : ""}>
           <td class="nowrap">${formatDate(t.date)}</td>
           <td><span class="badge ${t.type}">${TRANSACTION_TYPES[t.type]}</span></td>
           <td>${escapeHtml(nameOf(state.categories, t.categoryId))}</td>
           <td>${escapeHtml(nameOf(state.accounts, t.accountId))}</td>
           <td class="muted">${escapeHtml(t.comment || "")}</td>
           <td class="amount ${t.type}">${sign}${formatMoney(t.amount)}</td>
-          <td class="actions">${mark}</td>
+          <td class="actions">${actions}</td>
         </tr>`;
     })
     .join("");
 }
+
+// ---------- Форми: режим додавання / редагування ----------
 
 function resetAccountForm() {
   state.editingAccountId = null;
@@ -329,11 +388,52 @@ function resetAccountForm() {
   el.accountCancel.hidden = true;
 }
 
+function resetCategoryForm() {
+  state.editingCategoryId = null;
+  el.categoryForm.reset();
+  el.categoryFormTitle.textContent = "Нова категорія";
+  el.categorySubmit.textContent = "Додати категорію";
+  el.categoryCancel.hidden = true;
+}
+
+function resetTransactionForm() {
+  state.editingTransactionId = null;
+  el.transactionForm.reset();
+  el.transactionDate.value = todayISO();
+  el.transactionFormTitle.textContent = "Нова операція";
+  el.transactionSubmit.textContent = "Провести операцію";
+  el.transactionCancel.hidden = true;
+  renderTransactionCategoryOptions();
+}
+
+function closeRejectForm() {
+  state.rejectingRequestId = null;
+  el.rejectForm.hidden = true;
+  el.rejectReason.value = "";
+}
+
+/** Спільна обгортка для дій: блокування, повідомлення, перезавантаження */
+async function runAction(container, messageElement, action) {
+  clearMessage(messageElement);
+  if (container) setBusy(container, true);
+  try {
+    const successText = await action();
+    if (successText) showMessage(messageElement, successText, "success");
+    await reloadEverything();
+  } catch (error) {
+    reportError(error, messageElement, el.globalError);
+    if (error instanceof DomainError || error.status === 404) await reloadEverything();
+  } finally {
+    if (container) setBusy(container, false);
+  }
+}
+
 // =====================================================================
-// Обробники подій
+// Обробники подій: заявки
 // =====================================================================
 
 el.requestsStatus.addEventListener("change", () => {
+  closeRejectForm();
   clearMessage(el.requestsMessage);
   loadRequests();
 });
@@ -343,8 +443,101 @@ el.requestsRefresh.addEventListener("click", () => {
   reloadEverything();
 });
 
-// Форма редагування рахунку: заповнення з обраної картки
-el.accountsList.addEventListener("click", (event) => {
+el.requestsList.addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const request = findById(state.requests, button.dataset.id);
+  if (!request) return;
+  const account = findById(state.accounts, request.accountId);
+
+  if (button.dataset.action === "approve") {
+    closeRejectForm();
+    const question =
+      `Схвалити заявку «${request.purpose}» від ${request.requesterName}?\n` +
+      `З рахунку «${account ? account.name : "—"}» буде списано ${formatMoney(request.amount)}.`;
+    if (!confirm(question)) return;
+
+    await runAction(el.requestsList, el.requestsMessage, async () => {
+      const result = await repository.updateRequestStatus(request.id, "approve");
+      return `Заявку схвалено. Витрату ${formatMoney(request.amount)} проведено, ` +
+        `баланс «${result.account.name}»: ${formatMoney(result.newBalance)}.`;
+    });
+  }
+
+  if (button.dataset.action === "reject") {
+    state.rejectingRequestId = request.id;
+    el.rejectTitle.textContent = `Відхилення заявки «${request.purpose}» від ${request.requesterName} (${formatMoney(request.amount)})`;
+    el.rejectForm.hidden = false;
+    clearMessage(el.requestsMessage);
+    renderRequests();
+    el.rejectReason.focus();
+  }
+});
+
+el.rejectForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearMessage(el.requestsMessage);
+  const errors = validateReason(el.rejectReason.value);
+  if (errors.length > 0) {
+    showMessage(el.requestsMessage, errors.join("\n"));
+    return;
+  }
+  const requestId = state.rejectingRequestId;
+  const reason = el.rejectReason.value;
+  await runAction(el.rejectForm, el.requestsMessage, async () => {
+    await repository.updateRequestStatus(requestId, "reject", { reason });
+    closeRejectForm();
+    return "Заявку відхилено. Член родини побачить причину після оновлення своєї сторінки.";
+  });
+});
+
+el.rejectCancel.addEventListener("click", () => {
+  closeRejectForm();
+  clearMessage(el.requestsMessage);
+  renderRequests();
+});
+
+// =====================================================================
+// Обробники подій: рахунки
+// =====================================================================
+
+el.accountForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearMessage(el.accountMessage);
+  const input = {
+    name: el.accountName.value,
+    type: el.accountType.value,
+    balanceText: el.accountBalance.value,
+    openForRequests: el.accountOpen.checked,
+  };
+  const editingId = state.editingAccountId;
+  const errors = validateAccount(input, state.accounts, editingId);
+  if (errors.length > 0) {
+    showMessage(el.accountMessage, errors.join("\n"));
+    return;
+  }
+  const name = normalizeName(input.name);
+
+  await runAction(el.accountForm, el.accountMessage, async () => {
+    if (editingId) {
+      await repository.updateAccount(editingId, input);
+      resetAccountForm();
+      return `Рахунок «${name}» оновлено.`;
+    }
+    const balance = input.balanceText.trim() === "" ? 0 : parseAmount(input.balanceText).value;
+    await repository.createAccount({ ...input, balance });
+    resetAccountForm();
+    return `Рахунок «${name}» додано.`;
+  });
+});
+
+el.accountCancel.addEventListener("click", () => {
+  resetAccountForm();
+  clearMessage(el.accountMessage);
+  renderAccounts();
+});
+
+el.accountsList.addEventListener("click", async (event) => {
   const button = event.target.closest("button[data-action]");
   if (!button) return;
   const account = findById(state.accounts, button.dataset.id);
@@ -367,35 +560,109 @@ el.accountsList.addEventListener("click", (event) => {
   }
 
   if (button.dataset.action === "delete-account") {
-    // Місце підтвердження видалення підготовлено; сам DELETE — етап 4
-    if (!confirm(`Видалити рахунок «${account.name}»?`)) return;
-    showMessage(el.accountMessage, `Видалення рахунку (DELETE /accounts/:id) ${NEXT_STAGE}`, "info");
+    // Підтвердження запитуємо лише для рахунку без зв'язків (інакше видалення однаково заборонене)
+    const linkedOps = state.transactions.filter((t) => t.accountId === account.id).length;
+    const linkedReqs = state.allRequests.filter((r) => r.accountId === account.id).length;
+    const needConfirm = linkedOps + linkedReqs === 0;
+    if (needConfirm && !confirm(`Видалити рахунок «${account.name}»?`)) return;
+
+    await runAction(null, el.accountMessage, async () => {
+      await repository.deleteAccount(account.id); // повторно перевіряє зв'язки на сервері
+      if (state.editingAccountId === account.id) resetAccountForm();
+      return `Рахунок «${account.name}» видалено.`;
+    });
   }
 });
 
-el.accountForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  showMessage(el.accountMessage, `Збереження рахунку (POST / PATCH /accounts) ${NEXT_STAGE}`, "info");
-});
-
-el.accountCancel.addEventListener("click", () => {
-  resetAccountForm();
-  clearMessage(el.accountMessage);
-  renderAccounts();
-});
+// =====================================================================
+// Обробники подій: операції
+// =====================================================================
 
 el.transactionForm.querySelectorAll('input[name="transaction-type"]').forEach((radio) => {
   radio.addEventListener("change", renderTransactionCategoryOptions);
 });
 
-el.transactionForm.addEventListener("submit", (event) => {
+el.transactionForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  showMessage(el.transactionMessage, `Проведення операції (POST /transactions) ${NEXT_STAGE}`, "info");
+  clearMessage(el.transactionMessage);
+  const input = {
+    type: getSelectedTransactionType(),
+    amountText: el.transactionAmount.value,
+    date: el.transactionDate.value,
+    accountId: el.transactionAccount.value,
+    categoryId: el.transactionCategory.value,
+    comment: el.transactionComment.value,
+  };
+  const errors = validateTransaction(input, state.accounts, state.categories);
+  if (errors.length > 0) {
+    showMessage(el.transactionMessage, errors.join("\n"));
+    return;
+  }
+  const data = {
+    type: input.type,
+    amount: parseAmount(input.amountText).value,
+    date: input.date,
+    accountId: input.accountId,
+    categoryId: input.categoryId,
+    comment: input.comment.trim(),
+  };
+  const editingId = state.editingTransactionId;
+
+  await runAction(el.transactionForm, el.transactionMessage, async () => {
+    if (editingId) {
+      await repository.editTransaction(editingId, data);
+      resetTransactionForm();
+      return "Операцію змінено, баланси рахунків перераховано.";
+    }
+    const { account, newBalance } = await repository.conductTransaction(data);
+    resetTransactionForm();
+    return `${data.type === "income" ? "Дохід" : "Витрату"} ${formatMoney(data.amount)} проведено. ` +
+      `Баланс «${account.name}»: ${formatMoney(newBalance)}.`;
+  });
 });
 
-el.categoryForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  showMessage(el.categoryMessage, `Збереження категорії (POST / PATCH /categories) ${NEXT_STAGE}`, "info");
+el.transactionCancel.addEventListener("click", () => {
+  resetTransactionForm();
+  clearMessage(el.transactionMessage);
+  renderTransactions();
+});
+
+el.transactionsList.addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const t = findById(state.transactions, button.dataset.id);
+  if (!t) return;
+
+  if (button.dataset.action === "edit-transaction") {
+    state.editingTransactionId = t.id;
+    el.transactionForm.querySelector(`input[value="${t.type}"]`).checked = true;
+    renderTransactionCategoryOptions();
+    el.transactionAmount.value = formatAmountInput(t.amount);
+    el.transactionDate.value = t.date;
+    el.transactionAccount.value = t.accountId;
+    el.transactionCategory.value = t.categoryId;
+    el.transactionComment.value = t.comment || "";
+    el.transactionFormTitle.textContent = `Редагування операції від ${formatDate(t.date)}`;
+    el.transactionSubmit.textContent = "Зберегти зміни";
+    el.transactionCancel.hidden = false;
+    clearMessage(el.transactionMessage);
+    renderTransactions();
+    el.transactionAmount.focus();
+  }
+
+  if (button.dataset.action === "delete-transaction") {
+    const effect = t.type === "income" ? "знято з рахунку" : "повернено на рахунок";
+    const question =
+      `Видалити операцію «${TRANSACTION_TYPES[t.type].toLowerCase()}» ${formatMoney(t.amount)} від ${formatDate(t.date)}?\n` +
+      `Суму буде ${effect} «${nameOf(state.accounts, t.accountId)}».`;
+    if (!confirm(question)) return;
+
+    await runAction(null, el.transactionsListMessage, async () => {
+      await repository.deleteTransaction(t.id);
+      if (state.editingTransactionId === t.id) resetTransactionForm();
+      return "Операцію видалено, баланс рахунку скориговано.";
+    });
+  }
 });
 
 [el.filterSearch, el.filterType, el.filterAccount, el.filterCategory, el.filterDateFrom, el.filterDateTo, el.sortOrder]
@@ -411,6 +678,71 @@ el.filterReset.addEventListener("click", () => {
   el.sortOrder.value = "date-desc";
   renderTransactions();
 });
+
+// =====================================================================
+// Обробники подій: категорії
+// =====================================================================
+
+el.categoryForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  clearMessage(el.categoryMessage);
+  const input = { name: el.categoryName.value, type: el.categoryType.value };
+  const editingId = state.editingCategoryId;
+  const errors = validateCategory(input, state.categories, editingId, editingId ? categoryUsage(editingId) : 0);
+  if (errors.length > 0) {
+    showMessage(el.categoryMessage, errors.join("\n"));
+    return;
+  }
+  const name = normalizeName(input.name);
+
+  await runAction(el.categoryForm, el.categoryMessage, async () => {
+    if (editingId) {
+      await repository.updateCategory(editingId, input);
+      resetCategoryForm();
+      return `Категорію «${name}» оновлено.`;
+    }
+    await repository.createCategory(input);
+    resetCategoryForm();
+    return `Категорію «${name}» додано.`;
+  });
+});
+
+el.categoryCancel.addEventListener("click", () => {
+  resetCategoryForm();
+  clearMessage(el.categoryMessage);
+  renderCategories();
+});
+
+async function onCategoryListClick(event) {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const category = findById(state.categories, button.dataset.id);
+  if (!category) return;
+
+  if (button.dataset.action === "edit-category") {
+    state.editingCategoryId = category.id;
+    el.categoryName.value = category.name;
+    el.categoryType.value = category.type;
+    el.categoryFormTitle.textContent = `Редагування категорії «${category.name}»`;
+    el.categorySubmit.textContent = "Зберегти зміни";
+    el.categoryCancel.hidden = false;
+    clearMessage(el.categoryMessage);
+    renderCategories();
+    el.categoryName.focus();
+  }
+
+  if (button.dataset.action === "delete-category") {
+    if (categoryUsage(category.id) === 0 && !confirm(`Видалити категорію «${category.name}»?`)) return;
+    await runAction(null, el.categoryMessage, async () => {
+      await repository.deleteCategory(category.id);
+      if (state.editingCategoryId === category.id) resetCategoryForm();
+      return `Категорію «${category.name}» видалено.`;
+    });
+  }
+}
+
+el.categoriesExpense.addEventListener("click", onCategoryListClick);
+el.categoriesIncome.addEventListener("click", onCategoryListClick);
 
 // =====================================================================
 // Запуск

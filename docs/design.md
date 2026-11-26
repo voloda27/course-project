@@ -2,8 +2,6 @@
 
 Документ описує структуру програми «Сімейний бюджет», макети сторінок і два застосовані патерни: Repository та State (GoF). Вимоги — у [task.md](task.md).
 
-**Стан реалізації (етап 3).** Сторінки зверстано, обидві читають дані з JSON Server через `FinanceRepository` (GET). Операції зміни в Repository і патерн State спроєктовано в цьому документі; їх буде реалізовано на етапі 4.
-
 ## 1. Архітектура
 
 ```
@@ -34,8 +32,8 @@
 | `js/api.js` | `HttpClient`: GET, POST, PATCH, DELETE через `fetch` |
 | `js/errors.js` | Класи помилок: `ConnectionError`, `HttpError`, `NotFoundError`, `DomainError` |
 | `js/repository.js` | **Repository** — `FinanceRepository` |
-| `js/request-states.js` | **State** — `ExpenseRequest` і стани заявки (етап 4) |
-| `js/validation.js` | Довідники типів і обмеження полів; функції перевірки та `checkFunds` — етап 4 |
+| `js/request-states.js` | **State** — `ExpenseRequest` і стани заявки |
+| `js/validation.js` | Перевірка введення й головне правило `checkFunds` |
 | `js/money.js` | Гроші в копійках, формати сум і дат |
 | `js/ui.js` | Повідомлення, стани списків, екранування HTML |
 
@@ -73,8 +71,6 @@
 
 **Рішення.** `FinanceRepository` (`js/repository.js`) надає сторінкам предметні методи й приховує HTTP. Відображення HTML у ньому немає.
 
-На етапі 3 реалізовано методи читання: `getAccounts`, `getAccount`, `getCategories`, `getTransactions`, `getRequests`, `getRequest`, `findRequestsByRequester`. Решту методів із таблиці нижче буде реалізовано на етапі 4.
-
 | Учасник | Файл | Роль |
 | --- | --- | --- |
 | Клієнти репозиторію | `js/client.js`, `js/admin.js` | Викликають предметні методи, не знаючи адрес API |
@@ -99,7 +95,7 @@
 
 **Задача.** Дії із заявкою залежать від її статусу. Нову заявку можна схвалити, відхилити або скасувати, а розглянуту — ні. Якщо писати перевірки через `if (status === …)` у кожній кнопці та в кожному методі, правила переходів розпорошуються. Тоді легко, наприклад, схвалити вже скасовану заявку з іншої вкладки.
 
-**Рішення (реалізація — етап 4, файл `js/request-states.js`).** Кожен статус — окремий об'єкт стану. Заявка (контекст) делегує йому дії.
+**Рішення.** Кожен статус — окремий об'єкт стану. Заявка (контекст) делегує йому дії.
 
 | Учасник GoF | Клас у `js/request-states.js` | Роль |
 | --- | --- | --- |
@@ -108,7 +104,7 @@
 | ConcreteState | `NewState` | Дозволяє `approve` → `approved`, `reject` → `rejected` (з причиною), `cancel` → `cancelled` |
 | ConcreteState | `ApprovedState`, `RejectedState`, `CancelledState` | Кінцеві стани: жодна дія не дозволена |
 
-Де використовуватиметься:
+Де використовується:
 
 - **Repository** (`updateRequestStatus`) створює `ExpenseRequest` зі **свіжої** версії заявки, отриманої з сервера, і викликає дію. Якщо перехід заборонений, `DomainError` виникає ще до будь-яких змін. Так адміністратор не схвалить заявку, яку член родини щойно скасував в іншій вкладці.
 - **Інтерфейс** показує лише дозволені кнопки: `getState(status).adminActions` на `admin.html` і `clientActions` на `client.html`.

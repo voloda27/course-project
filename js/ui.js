@@ -3,6 +3,7 @@
  * повідомлення, стани списків, блокування кнопок, екранування HTML.
  */
 import { ConnectionError } from "./errors.js";
+import { statusLabel } from "./request-states.js";
 
 /** Захист від вставлення HTML у розмітку через назви чи коментарі */
 export function escapeHtml(text) {
@@ -63,12 +64,9 @@ export function stateRow(kind, text, colspan) {
   return `<tr><td colspan="${colspan}">${stateBlock(kind, text)}</td></tr>`;
 }
 
-// Назви статусів заявки для відображення
-const STATUS_LABELS = { new: "Нова", approved: "Схвалена", rejected: "Відхилена", cancelled: "Скасована" };
-
 /** Мітка статусу заявки */
 export function statusBadge(status) {
-  return `<span class="badge status-${escapeHtml(status)}">${escapeHtml(STATUS_LABELS[status] || status)}</span>`;
+  return `<span class="badge status-${escapeHtml(status)}">${escapeHtml(statusLabel(status))}</span>`;
 }
 
 /** Відмінювання: 1 операція, 2 операції, 5 операцій */

@@ -6,23 +6,18 @@
 - **Керівник:** Ковальчук В. Я.
 - **Тема:** № 22 «Особисті фінанси»
 - **Рівень складності:** ІІІ — достатній (7–9 балів)
-- **Версія:** 0.3.0 (етап 3 — верстка макетів сторінок)
+- **Версія:** 0.4.0 (етап 4 — функціональні компоненти сторінок)
 
 ## Призначення
 
 Вебзастосунок для спільного бюджету родини. Він має дві сторінки, які працюють з одними даними через JSON Server:
 
-- **`client.html` — член родини:** рахунки, відкриті для заявок, форма заявки на витрату, перегляд статусу своїх заявок.
-- **`admin.html` — власник бюджету:** перелік заявок, рахунки з формою редагування, журнал операцій з пошуком, фільтрами та сортуванням, категорії.
+- **`client.html` — член родини.** Бачить рахунки, відкриті для заявок, подає заявку на витрату, стежить за її статусом і може скасувати нову заявку.
+- **`admin.html` — власник бюджету.** Схвалює або відхиляє заявки, керує рахунками й категоріями, веде журнал доходів і витрат з пошуком, фільтрами та сортуванням.
+
+**Основна операція — схвалення заявки.** Програма перевіряє `сума ≤ баланс рахунку`, списує гроші, створює операцію-витрату й змінює статус заявки на «Схвалена». Якщо коштів не вистачає, нічого не змінюється.
 
 Усі дані — вигадані навчальні. Вхід і ролі не передбачені; дві сторінки не є захистом доступу.
-
-## Стан етапу 3
-
-- Обидві сторінки зверстано за спільними стилями (`css/styles.css`), з адаптивним макетом.
-- Кожна сторінка виконує `GET` до JSON Server і показує отримані записи. Є стани «Завантаження…», «порожньо» й «помилка», а при зупиненому сервері — банер угорі.
-- Адреса API зберігається лише в `js/config.js`. `HttpClient` перевіряє `response.ok`; дані сторінки отримують через `FinanceRepository`.
-- Для повідомлень валідації та успіху підготовлено місця, видалення рахунку запитує підтвердження. Збереження змін (POST, PATCH, DELETE) і зміна статусу заявок — етап 4.
 
 ## Технології
 
@@ -46,7 +41,7 @@
    ```
    npm run server
    ```
-   Це те саме, що `npx json-server --watch db.json --port 5000` (команда для встановленої версії 0.17.4). Має з'явитися список `Resources`.
+   Це те саме, що `npx json-server --watch db.json --port 5000`. Має з'явитися список `Resources`.
 3. Клацніть правою кнопкою по `index.html` → **Open with Live Server** і оберіть сторінку.
 
 ### Адреси
@@ -58,7 +53,7 @@
 | Сторінка власника бюджету | `http://127.0.0.1:5500/admin.html` |
 | API (JSON Server) | `http://localhost:5000` — `/accounts`, `/categories`, `/transactions`, `/requests` |
 
-Live Server віддає HTML, CSS і JavaScript, а JSON Server надає API до `db.json` — це два різні сервери. Сторінки треба відкривати через Live Server, а не подвійним кліком: ES-модулі й `fetch` не працюють з адресою `file://`.
+Адресу API змінюють лише в `js/config.js`. Сторінки треба відкривати через Live Server, а не подвійним кліком: ES-модулі й `fetch` не працюють з адресою `file://`.
 
 Щоб Live Server не перезавантажував сторінку після кожного запису в `db.json`, у файлі `.vscode/settings.json` має бути:
 
@@ -66,11 +61,40 @@ Live Server віддає HTML, CSS і JavaScript, а JSON Server надає API 
 { "liveServer.settings.ignoreFiles": [".vscode/**", "db.json", "package.json", "package-lock.json", "node_modules/**", "docs/**", "**/*.md"] }
 ```
 
-### Перевірка етапу 3
+### Повернення початкових даних
 
-1. Відкрийте `client.html` і `admin.html`. У DevTools → Network видно запити `GET /accounts`, `GET /categories`, `GET /requests`, `GET /transactions` до `localhost:5000`.
-2. На `client.html` у «Мої заявки» введіть «Олена» і натисніть «Оновити» — з'явиться `GET /requests?requesterName_like=…` і заявки з їхніми статусами.
-3. Зупиніть JSON Server (Ctrl+C) і оновіть сторінки — з'явиться червоний банер «Немає з'єднання з сервером. Перевірте, чи запущений JSON Server», а списки покажуть стан помилки.
+Після демонстрації `db.json` змінюється. Щоб повернути навчальні дані з останнього комміту, зупиніть JSON Server (Ctrl+C) і виконайте:
+```
+git checkout -- db.json
+```
+
+## Демонстраційний сценарій
+
+1. **`client.html`:** ім'я «Олена», рахунок «Готівка», категорія «Продукти», сума 250, призначення «Овочі на тиждень» → «Надіслати заявку». З'являється підтвердження й статус «Нова».
+2. **`admin.html`:** «Оновити» → у заявки «Схвалити» → OK. Баланс «Готівки» стає 1 017,60 ₴, у журналі з'являється витрата «за заявкою».
+3. **`client.html`:** «Оновити» в «Мої заявки» — статус «Схвалена».
+4. **Негативна перевірка:** заявка на 10 ₴ з «Дорожньої картки» (баланс 0) → «Недостатньо коштів… Заявку не створено».
+5. **Збереження:** зупиніть JSON Server (Ctrl+C), запустіть знову (`npm run server`), оновіть сторінки — дані на місці.
+6. **Помилка сервера:** при зупиненому JSON Server обидві сторінки показують червоний банер «Перевірте, чи запущений JSON Server».
+
+У DevTools → Network видно запити `GET`, `POST /requests`, `PATCH /requests/:id`, `PATCH /accounts/:id`, `POST /transactions`.
+
+**Керування рахунками (пропозиціями) через API** на `admin.html`:
+- додати рахунок — `POST /accounts`;
+- змінити назву або «Відкритий для заявок» — `PATCH /accounts/:id`;
+- видалити рахунок без операцій і заявок — `DELETE /accounts/:id` після підтвердження.
+
+Рахунок, з яким пов'язані операції чи заявки, видалити не можна: програма пояснює, скільки записів пов'язано (погоджене правило, `docs/task.md`, розділ 5.5).
+
+## Докази етапу 4
+
+| Скриншот | Що показано |
+| --- | --- |
+| [03-client-request-created.png](docs/screenshots/03-client-request-created.png) | Клієнт створив заявку (POST), підтвердження після відповіді сервера |
+| [04-admin-new-request.png](docs/screenshots/04-admin-new-request.png) | Нова заявка в адміністратора після «Оновити» |
+| [05-client-status-approved.png](docs/screenshots/05-client-status-approved.png) | Клієнт бачить статус «Схвалена» після оновлення |
+| [01-client.png](docs/screenshots/01-client.png), [02-admin.png](docs/screenshots/02-admin.png) | Обидві сторінки |
+| [08-client-server-down.png](docs/screenshots/08-client-server-down.png), [09-admin-server-down.png](docs/screenshots/09-admin-server-down.png) | JSON Server зупинено |
 
 ## Структура
 
@@ -84,8 +108,9 @@ course-project/
 │   ├── config.js         — API_URL (єдине місце)
 │   ├── api.js            — HttpClient: fetch, перевірка response.ok
 │   ├── errors.js         — ConnectionError, NotFoundError, HttpError, DomainError
-│   ├── repository.js     — патерн Repository (методи читання)
-│   ├── validation.js     — довідники типів і обмеження полів
+│   ├── repository.js     — патерн Repository (FinanceRepository)
+│   ├── request-states.js — патерн State (ExpenseRequest і стани заявки)
+│   ├── validation.js     — перевірка введення, головне правило checkFunds
 │   ├── money.js          — гроші в копійках, формати
 │   ├── ui.js             — повідомлення, стани списків
 │   ├── client.js         — логіка client.html
@@ -94,23 +119,17 @@ course-project/
 ├── docs/
 │   ├── task.md           — постановка завдання, вимоги ФВ/НФВ
 │   ├── design.md         — архітектура, макети, обґрунтування патернів
-│   ├── uml/              — UML: прецеденти, класи (дані, структура з учасниками патернів), стани заявки
-│   └── screenshots/      — скриншоти обох сторінок
+│   ├── uml/              — UML: прецеденти, класи (дані, структура), стани
+│   └── screenshots/      — скриншоти сторінок і сценаріїв
 ├── package.json, package-lock.json
 └── .gitignore
 ```
 
-## Патерни (спроєктовано)
+## Патерни
 
-| Патерн | Файл | Призначення |
-| --- | --- | --- |
-| Repository | `js/repository.js` | Предметні операції над рахунками, заявками, операціями й категоріями; сторінки не знають адрес API. Етап 3 — читання, етап 4 — зміни з перевіркою правил |
-| State (GoF) | `js/request-states.js` (етап 4) | Статус заявки — окремий об'єкт стану з дозволеними переходами: Нова → Схвалена / Відхилена / Скасована |
+| Патерн | Файл | Учасники | Задача |
+| --- | --- | --- | --- |
+| Repository | `js/repository.js` | `FinanceRepository` ← `client.js`, `admin.js`; → `HttpClient` | Предметні операції (`createRequest`, `updateRequestStatus`, `deleteAccount` …) в одному місці; сторінки не знають адрес API |
+| State (GoF) | `js/request-states.js` | Context `ExpenseRequest`; State `RequestState`; ConcreteState `NewState`, `ApprovedState`, `RejectedState`, `CancelledState` | Допустимі переходи статусу заявки; кнопки дій залежать від стану |
 
-Обґрунтування — у [docs/design.md](docs/design.md), учасники патернів — на діаграмі [docs/uml/class-structure.png](docs/uml/class-structure.png).
-
-## Скриншоти
-
-- [docs/screenshots/01-client.png](docs/screenshots/01-client.png) — сторінка члена родини;
-- [docs/screenshots/02-admin.png](docs/screenshots/02-admin.png) — сторінка власника бюджету;
-- [docs/screenshots/08-client-server-down.png](docs/screenshots/08-client-server-down.png), [09-admin-server-down.png](docs/screenshots/09-admin-server-down.png) — повідомлення про зупинений JSON Server.
+Детальніше — у [docs/design.md](docs/design.md).
